@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import json
-import time
 from pathlib import Path
 from typing import Any
 
+from ..shared import utc_timestamp
 from .output import redact_sandbox_text
 from .paths import sandbox_log_dir, validate_target_name
 
@@ -48,7 +48,7 @@ def write_audit_event(
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "schema_version": AUDIT_SCHEMA_VERSION,
-        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "timestamp": utc_timestamp(),
         "backend": validate_target_name(backend),
         "target": validate_target_name(target),
         **_redact_value(event),

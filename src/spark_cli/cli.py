@@ -37,6 +37,7 @@ from .runtime_policy import run_runtime_command, runtime_command_argv, split_sin
 from .security.approval import CommandContext, approval_required_for_command
 from .security.prompt_injection import scan_prompt_injection_text
 from .security.url_policy import UrlPolicy, validate_url_safety
+from .shared import read_env_file as _read_env_file, utc_timestamp, write_env_file as _write_env_file
 from .system_map import compile_summary, compile_system_map, write_compiled_outputs
 
 CLI_MAX_SUPPORTED_SCHEMA = 1
@@ -1777,7 +1778,7 @@ def load_module(path: Path) -> Module:
 
 
 def timestamp_now() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    return utc_timestamp()
 
 
 def new_onboarding_session_code() -> str:
@@ -2866,22 +2867,11 @@ def spark_builder_home() -> Path:
 
 def write_generated_env(path: Path, values: dict[str, str]) -> None:
     require_write_allowed(path, subject="generated module env write")
-    lines = [f"{key}={value}" for key, value in values.items()]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _write_env_file(path, values)
 
 
 def read_generated_env(path: Path) -> dict[str, str]:
-    values: dict[str, str] = {}
-    if not path.exists():
-        return values
-    for line in path.read_text(encoding="utf-8").splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or "=" not in stripped:
-            continue
-        key, value = stripped.split("=", 1)
-        values[key.strip().lstrip("\ufeff")] = value
-    return values
+    return _read_env_file(path)
 
 
 def module_runtime_env(module: Module, profile: str | None = None) -> dict[str, str]:

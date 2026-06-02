@@ -9,9 +9,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from ..shared import os_family, read_env_file, write_env_file
 from .audit import sandbox_audit_ref, write_audit_event
 from .docker import collect_docker_doctor_payload
 from .modal import modal_auth_markers, modal_sdk_available
+from .paths import spark_home as resolve_spark_home
 from .ssh import load_ssh_targets
 
 
@@ -51,14 +53,7 @@ LOWER_ACCESS_PROFILES: dict[int, dict[str, str]] = {
 
 
 def access_os_family(platform: str | None = None) -> str:
-    value = platform or sys.platform
-    if value == "darwin":
-        return "macos"
-    if value.startswith("win"):
-        return "windows"
-    if value.startswith("linux"):
-        return "linux"
-    return "unknown"
+    return os_family(platform)
 
 
 def spark_workspace_root(*, home: Path | None = None, env: dict[str, str] | None = None) -> Path:
@@ -66,8 +61,8 @@ def spark_workspace_root(*, home: Path | None = None, env: dict[str, str] | None
     configured = env_values.get("SPARK_WORKSPACE_ROOT") or env_values.get("SPAWNER_WORKSPACE_ROOT")
     if configured:
         return Path(configured).expanduser()
-    spark_home = home or Path(env_values.get("SPARK_HOME", Path.home() / ".spark")).expanduser()
-    return spark_home / "workspaces"
+    base = home or resolve_spark_home()
+    return base / "workspaces"
 
 
 def ensure_level4_workspace(*, home: Path | None = None, env: dict[str, str] | None = None) -> Path:
@@ -78,27 +73,11 @@ def ensure_level4_workspace(*, home: Path | None = None, env: dict[str, str] | N
 
 
 def module_env_dir(*, home: Path | None = None, env: dict[str, str] | None = None) -> Path:
-    env_values = env or os.environ
-    spark_home = home or Path(env_values.get("SPARK_HOME", Path.home() / ".spark")).expanduser()
-    return spark_home / "config" / "modules"
+    base = home or resolve_spark_home()
+    return base / "config" / "modules"
 
 
-def read_env_file(path: Path) -> dict[str, str]:
-    values: dict[str, str] = {}
-    if not path.exists():
-        return values
-    for line in path.read_text(encoding="utf-8").splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or "=" not in stripped:
-            continue
-        key, value = stripped.split("=", 1)
-        values[key.strip().lstrip("\ufeff")] = value
-    return values
-
-
-def write_env_file(path: Path, values: dict[str, str]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(f"{key}={value}" for key, value in values.items()) + "\n", encoding="utf-8")
+# read_env_file and write_env_file are now imported from shared
 
 
 def level5_env_paths(*, home: Path | None = None, env: dict[str, str] | None = None) -> dict[str, Path]:
@@ -178,8 +157,7 @@ def generated_level5_env(*, home: Path | None = None, env: dict[str, str] | None
 
 
 def home_or_default(*, home: Path | None = None, env: dict[str, str] | None = None) -> Path:
-    env_values = env or os.environ
-    return home or Path(env_values.get("SPARK_HOME", Path.home() / ".spark")).expanduser()
+    return home or resolve_spark_home()
 
 
 def _parse_utc_timestamp(value: object) -> float | None:

@@ -9,6 +9,7 @@ import textwrap
 from pathlib import Path
 from typing import Any
 
+from ..shared import filter_subprocess_env, make_doctor_check
 from .audit import sandbox_audit_ref, write_audit_event
 from .capabilities import CapabilityManifest
 from .output import bound_sandbox_output
@@ -66,13 +67,7 @@ def modal_smoke_capabilities() -> CapabilityManifest:
 
 
 def _check(name: str, ok: bool, detail: str, *, repair: str = "", level: str | None = None) -> dict[str, object]:
-    return {
-        "name": name,
-        "ok": ok,
-        "detail": detail,
-        "repair": repair,
-        "level": level or ("info" if ok else "error"),
-    }
+    return make_doctor_check(name, ok, detail, repair=repair, level=level)
 
 
 def modal_sdk_available() -> bool:
@@ -211,12 +206,7 @@ def modal_smoke_script() -> str:
 
 
 def modal_smoke_subprocess_env(env: dict[str, str] | None = None) -> dict[str, str]:
-    source = os.environ if env is None else env
-    return {
-        key: value
-        for key, value in source.items()
-        if key.upper() in MODAL_SMOKE_ENV_ALLOWLIST
-    }
+    return filter_subprocess_env(MODAL_SMOKE_ENV_ALLOWLIST, env)
 
 
 def run_modal_smoke_probe(*, timeout: int = MODAL_SMOKE_TIMEOUT_SECONDS) -> dict[str, object]:
