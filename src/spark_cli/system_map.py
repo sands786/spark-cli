@@ -419,7 +419,7 @@ def git_summary(path: Path) -> dict[str, Any]:
             timeout=2,
             check=False,
         )
-    except Exception:
+    except (OSError, subprocess.TimeoutExpired, subprocess.SubprocessError):
         return {"available": True, "head_short": None}
     return {"available": True, "head_short": result.stdout.strip() if result.returncode == 0 else None}
 
@@ -433,7 +433,7 @@ def run_git(path: Path, args: list[str], timeout: int = 3) -> tuple[int, str]:
             timeout=timeout,
             check=False,
         )
-    except Exception:
+    except (OSError, subprocess.TimeoutExpired, subprocess.SubprocessError):
         return 1, ""
     return result.returncode, result.stdout.strip()
 
@@ -1674,7 +1674,7 @@ def first_run_artifact(repo_path: Path, rel_path: str) -> Path | None:
             candidate = run_dir / rel_path
             if candidate.exists():
                 return candidate
-    except Exception:
+    except OSError:
         return None
     return None
 
@@ -1839,7 +1839,7 @@ def inspect_labs_creator_surface(repo_path: Path) -> dict[str, Any] | None:
                 for label, rel_path in LABS_CREATOR_RUN_ARTIFACTS.items():
                     if (run_dir / rel_path).exists():
                         artifact_counts[label] += 1
-        except Exception:
+        except OSError:
             pass
 
     return {
@@ -1868,7 +1868,7 @@ def inspect_swarm_specialization_surface(repo_path: Path) -> dict[str, Any] | No
     if schemas_dir.exists():
         try:
             has_specialization_schema = any(schemas_dir.glob("spark-specialization-path*.schema.json"))
-        except Exception:
+        except OSError:
             has_specialization_schema = False
     if (
         not config_path.exists()
@@ -1904,7 +1904,7 @@ def inspect_swarm_specialization_surface(repo_path: Path) -> dict[str, Any] | No
         try:
             promotion_packet_count = sum(1 for path in collective_root.glob("*/promotion-packet.json") if path.is_file())
             evidence_ledger_count = sum(1 for path in collective_root.glob("*/evidence-ledger.jsonl") if path.is_file())
-        except Exception:
+        except OSError:
             promotion_packet_count = 0
             evidence_ledger_count = 0
 
@@ -3500,7 +3500,7 @@ def read_text_or_none(path: Path) -> str | None:
         return None
     try:
         return path.read_text(encoding="utf-8-sig")
-    except Exception:
+    except OSError:
         return None
 
 
@@ -3516,13 +3516,13 @@ def literal_assignment(text: str | None, name: str) -> Any:
             if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == name:
                 try:
                     return ast.literal_eval(node.value)
-                except Exception:
+                except (ValueError, TypeError):
                     return None
             continue
         if any(isinstance(target, ast.Name) and target.id == name for target in node.targets):
             try:
                 return ast.literal_eval(node.value)
-            except Exception:
+            except (ValueError, TypeError):
                 return None
     return None
 
