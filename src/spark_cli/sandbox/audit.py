@@ -57,6 +57,7 @@ def write_audit_event(
         handle.write(json.dumps(payload, sort_keys=True) + "\n")
     try:
         path.chmod(0o600)
-    except OSError:
-        pass
+    except OSError as exc:
+        import sys as _sys
+        print(f"Warning: could not set permissions on audit log {path.name}: {exc}", file=_sys.stderr)
     return path

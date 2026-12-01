@@ -234,8 +234,8 @@ def save_ssh_targets(targets: dict[str, SshTarget], *, home: Path | None = None)
         os.replace(tmp_name, path)
         try:
             path.chmod(0o600)
-        except OSError:
-            pass
+        except OSError as exc:
+            print(f"Warning: could not set permissions on SSH targets file: {exc}")
     finally:
         if os.path.exists(tmp_name):
             os.unlink(tmp_name)
@@ -410,8 +410,8 @@ def trust_ssh_target_host_key(
     known_hosts.write_text("\n".join(lines) + "\n", encoding="utf-8")
     try:
         known_hosts.chmod(0o600)
-    except OSError:
-        pass
+    except OSError as exc:
+        print(f"Warning: could not set permissions on SSH known_hosts file: {exc}")
     trusted = SshTarget(
         **{
             **target.to_dict(),

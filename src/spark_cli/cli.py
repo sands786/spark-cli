@@ -857,8 +857,8 @@ def ensure_state_dirs() -> None:
         path.mkdir(parents=True, exist_ok=True)
         try:
             os.chmod(path, 0o700)
-        except OSError:
-            pass
+        except OSError as exc:
+            print(f"Warning: could not set permissions on {path}: {exc}")
 
 
 def keychain_available() -> bool:
@@ -866,7 +866,7 @@ def keychain_available() -> bool:
         return False
     try:
         _keyring.get_password(KEYCHAIN_SERVICE, "__spark_probe__")
-    except Exception:
+    except (OSError, RuntimeError):
         return False
     return True
 
@@ -1007,8 +1007,8 @@ def dpapi_unprotect(value: str) -> str:
 def harden_secret_file(path: Path) -> None:
     try:
         os.chmod(path, 0o600)
-    except OSError:
-        pass
+    except OSError as exc:
+        print(f"Warning: could not set permissions on secret file {path.name}: {exc}")
     if os.name != "nt" or not path.exists():
         return
     try:
@@ -1018,8 +1018,8 @@ def harden_secret_file(path: Path) -> None:
             capture_output=True,
             text=True,
         )
-    except OSError:
-        pass
+    except OSError as exc:
+        print(f"Warning: could not harden secret file ACL for {path.name}: {exc}")
 
 
 def store_secret(secret_id: str, value: str, preferred: str = "keychain") -> str:
@@ -1032,8 +1032,8 @@ def store_secret(secret_id: str, value: str, preferred: str = "keychain") -> str
             index[secret_id] = "keychain"
             save_secrets_index(index)
             return "keychain"
-        except Exception:
-            pass
+        except (OSError, RuntimeError) as exc:
+            print(f"Warning: keychain write failed for {secret_id}, falling back to file storage: {type(exc).__name__}")
     file_secrets = load_json(SECRETS_FILE_PATH, {})
     file_secrets[secret_id] = dpapi_protect(value)
     save_json(SECRETS_FILE_PATH, file_secrets)
@@ -1054,7 +1054,8 @@ def fetch_secret(secret_id: str) -> str | None:
             if default_home_uses_legacy_keychain():
                 return _keyring.get_password(KEYCHAIN_SERVICE, secret_id)
             return None
-        except Exception:
+        except (OSError, RuntimeError) as exc:
+            print(f"Warning: keychain read failed for {secret_id}: {type(exc).__name__}")
             return None
     if backend == "file":
         value = load_json(SECRETS_FILE_PATH, {}).get(secret_id)
@@ -1128,13 +1129,13 @@ def delete_secret(secret_id: str) -> bool:
         try:
             _keyring.delete_password(KEYCHAIN_SERVICE, keychain_account(secret_id))
             removed = True
-        except Exception:
-            pass
+        except (OSError, RuntimeError) as exc:
+            print(f"Warning: keychain delete failed for {secret_id}: {type(exc).__name__}")
         if default_home_uses_legacy_keychain():
             try:
                 _keyring.delete_password(KEYCHAIN_SERVICE, secret_id)
                 removed = True
-            except Exception:
+            except (OSError, RuntimeError):
                 pass
     if backend == "file":
         file_secrets = load_json(SECRETS_FILE_PATH, {})
@@ -1810,8 +1811,8 @@ def save_pending_setup_state(stage: str, detail: str, setup_state: dict[str, Any
 def clear_pending_setup_state() -> None:
     try:
         SETUP_PENDING_PATH.unlink(missing_ok=True)
-    except OSError:
-        pass
+    except OSError as exc:
+        print(f"Warning: could not remove pending setup state: {exc}")
 
 
 def load_pending_setup_state() -> dict[str, Any]:
@@ -4570,7 +4571,7 @@ def scan_module_trust(module: Module, *, trust_tier: str | None = None) -> list[
             try:
                 total_bytes += path.stat().st_size
             except OSError:
-                pass
+                findings.append(ChipScanFinding("unreadable-file", "low", chip_scan_relative_path(root, path), "could not stat file"))
             if total_bytes > CHIP_SCAN_MAX_TOTAL_BYTES:
                 findings.append(ChipScanFinding("module-size", "medium", ".", "module exceeds scanner byte budget"))
                 return findings
@@ -6839,7 +6840,7 @@ def module_name_from_generated_env_path(path: Path) -> str | None:
 def resolve_installed_modules_best_effort() -> dict[str, Module]:
     try:
         return resolve_installed_modules()
-    except Exception:
+    except (OSError, SystemExit, KeyError, json.JSONDecodeError, tomllib.TOMLDecodeError):
         return {}
 
 
@@ -11969,7 +11970,7 @@ def pid_is_running(pid: int) -> bool:
                 return exit_code.value == still_active
             finally:
                 ctypes.windll.kernel32.CloseHandle(handle)
-        except Exception:
+        except (OSError, ValueError, AttributeError):
             return False
     try:
         os.kill(pid, 0)
