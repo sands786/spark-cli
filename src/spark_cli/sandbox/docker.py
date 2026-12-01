@@ -4,9 +4,9 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 from typing import Any
 
+from ..shared import make_doctor_check, os_family
 from .capabilities import CapabilityManifest
 from .output import bound_sandbox_output
 
@@ -28,14 +28,7 @@ def docker_capabilities() -> CapabilityManifest:
 
 
 def docker_os_family(platform: str | None = None) -> str:
-    value = platform or sys.platform
-    if value == "darwin":
-        return "macos"
-    if value.startswith("win"):
-        return "windows"
-    if value.startswith("linux"):
-        return "linux"
-    return "unknown"
+    return os_family(platform)
 
 
 def docker_repair_hint(family: str) -> str:
@@ -49,13 +42,7 @@ def docker_repair_hint(family: str) -> str:
 
 
 def _check(name: str, ok: bool, detail: str, *, repair: str = "", level: str | None = None) -> dict[str, object]:
-    return {
-        "name": name,
-        "ok": ok,
-        "detail": detail,
-        "repair": "" if ok else repair,
-        "level": level or ("info" if ok else "error"),
-    }
+    return make_doctor_check(name, ok, detail, repair=repair, level=level)
 
 
 def collect_docker_doctor_payload(*, timeout: int = 8) -> dict[str, Any]:

@@ -14,6 +14,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from ..shared import filter_subprocess_env, utc_timestamp
 from .audit import sandbox_audit_ref, write_audit_event
 from .capabilities import CapabilityManifest
 from .output import bound_sandbox_output
@@ -118,16 +119,11 @@ def ssh_smoke_capabilities() -> CapabilityManifest:
 
 
 def _timestamp() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    return utc_timestamp()
 
 
 def ssh_subprocess_env(env: dict[str, str] | None = None) -> dict[str, str]:
-    source = os.environ if env is None else env
-    return {
-        key: value
-        for key, value in source.items()
-        if key.upper() in SSH_SUBPROCESS_ENV_ALLOWLIST
-    }
+    return filter_subprocess_env(SSH_SUBPROCESS_ENV_ALLOWLIST, env)
 
 
 def validate_ssh_host(host: str) -> str:
