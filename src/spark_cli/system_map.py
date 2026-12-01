@@ -13,6 +13,22 @@ from typing import Any
 
 import tomllib
 
+_SAFE_SQL_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+
+
+def _quote_identifier(name: str) -> str:
+    """Validate and double-quote a SQL identifier to prevent injection.
+
+    Rejects names that contain anything other than ASCII letters, digits,
+    and underscores.  This is intentionally strict: every table or column
+    name used by the Spark compiler falls within this character set, and
+    rejecting exotic names stops a crafted ``.db`` file from injecting SQL
+    through ``sqlite_master`` or ``pragma table_info`` results.
+    """
+    if not _SAFE_SQL_IDENTIFIER_RE.fullmatch(name):
+        raise ValueError(f"Unsafe SQL identifier rejected: {name!r}")
+    return f'"{name}"'
+
 SYSTEM_MAP_SCHEMA = "spark.system_map.compiled.v0"
 AUTHORITY_VIEW_SCHEMA = "spark.authority_view.compiled.v0"
 CAPABILITY_CATALOG_SCHEMA = "spark.capability_catalog.compiled.v0"
@@ -644,7 +660,7 @@ def inspect_builder_state_db(builder_home: Path) -> dict[str, Any]:
                 if table not in tables:
                     out["tables_of_interest"][table] = {"exists": False}
                     continue
-                count = conn.execute(f'select count(*) from "{table}"').fetchone()[0]
+                count = conn.execute(f'select count(*) from {_quote_identifier(table)}').fetchone()[0]
                 out["tables_of_interest"][table] = {"exists": True, "row_count": int(count)}
         finally:
             conn.close()
@@ -2570,7 +2586,7 @@ def inspect_builder_memory_tables(builder_home: Path) -> dict[str, Any]:
             out["table_count"] = len(memory_tables)
             out["tables"] = {}
             for table in memory_tables:
-                count = conn.execute(f'select count(*) from "{table}"').fetchone()[0]
+                count = conn.execute(f'select count(*) from {_quote_identifier(table)}').fetchone()[0]
                 out["tables"][table] = {"row_count": int(count)}
             if "memory_lane_records" in memory_tables:
                 out["memory_lane_trace_join"] = inspect_memory_lane_trace_join(conn)
@@ -2674,12 +2690,12 @@ def inspect_builder_event_trace(builder_home: Path) -> dict[str, Any]:
             out["created_at_max"] = conn.execute("select max(created_at) from builder_events").fetchone()[0]
             for column in ("event_type", "truth_kind", "target_surface", "component", "evidence_lane", "severity", "status"):
                 rows = conn.execute(
-                    f'select "{column}" as value, count(*) as n from builder_events group by "{column}" order by n desc limit 40'
+                    f'select {_quote_identifier(column)} as value, count(*) as n from builder_events group by {_quote_identifier(column)} order by n desc limit 40'
                 ).fetchall()
                 out[f"{column}_counts"] = {str(row["value"]): int(row["n"]) for row in rows}
             for column in ("trace_ref", "request_id", "correlation_id", "parent_event_id"):
                 missing = conn.execute(
-                    f'select count(*) from builder_events where "{column}" is null or trim("{column}") = ""'
+                    f'select count(*) from builder_events where {_quote_identifier(column)} is null or trim({_quote_identifier(column)}) = ""'
                 ).fetchone()[0]
                 out[f"missing_{column}_count"] = int(missing)
         finally:
@@ -2717,10 +2733,10 @@ def inspect_builder_event_samples(builder_home: Path, *, limit: int = 40) -> dic
                 out["sample_count"] = 0
                 return out
 
-            quoted = ", ".join(f'"{column}"' for column in selected)
+            quoted = ", ".join(_quote_identifier(column) for column in selected)
             order_column = "created_at" if "created_at" in columns else "rowid"
             rows = conn.execute(
-                f'select {quoted} from builder_events order by "{order_column}" desc limit ?',
+                f'select {quoted} from builder_events order by {_quote_identifier(order_column)} desc limit ?',
                 (max(0, min(int(limit), 100)),),
             ).fetchall()
             events: list[dict[str, Any]] = []
@@ -2811,7 +2827,7 @@ def inspect_builder_trace_groups(
                 """,
                 (max(0, min(int(group_limit), 50)),),
             ).fetchall()
-            quoted = ", ".join(f'"{column}"' for column in selected)
+            quoted = ", ".join(_quote_identifier(column) for column in selected)
             groups = []
             for group_row in group_rows:
                 trace_ref = str(group_row["trace_ref"] or "")
@@ -2893,10 +2909,10 @@ def builder_trace_topology(
         """,
         (trace_ref,),
     ).fetchone()[0]
-    order_expr = 'child."created_at"' if "created_at" in columns else "child.rowid"
-    child_event_type_expr = 'child."event_type"' if "event_type" in columns else "null"
-    child_component_expr = 'child."component"' if "component" in columns else "null"
-    parent_event_type_expr = 'parent."event_type"' if "event_type" in columns else "null"
+    order_expr = f'child.{_quote_identifier("created_at")}' if "created_at" in columns else "child.rowid"
+    child_event_type_expr = f'child.{_quote_identifier("event_type")}' if "event_type" in columns else "null"
+    child_component_expr = f'child.{_quote_identifier("component")}' if "component" in columns else "null"
+    parent_event_type_expr = f'parent.{_quote_identifier("event_type")}' if "event_type" in columns else "null"
     edge_rows = conn.execute(
         f"""
         select
@@ -2977,8 +2993,9 @@ def inspect_builder_trace_health(builder_home: Path) -> dict[str, Any]:
             out["row_count"] = total
             for column in ("trace_ref", "request_id", "parent_event_id"):
                 if column in columns:
+                    _qcol = _quote_identifier(column)
                     missing = conn.execute(
-                        f'select count(*) from builder_events where "{column}" is null or trim("{column}") = ""'
+                        f'select count(*) from builder_events where {_qcol} is null or trim({_qcol}) = ""'
                     ).fetchone()[0]
                     out[f"missing_{column}_count"] = int(missing)
             if "trace_ref" in columns:
@@ -2990,10 +3007,10 @@ def inspect_builder_trace_health(builder_home: Path) -> dict[str, Any]:
                     out["recent_windows"] = _builder_trace_recent_windows(conn)
                 if group_columns:
                     expressions = [
-                        f"coalesce(nullif(trim(\"{column}\"), ''), '[missing]') as \"{column}\""
+                        f"coalesce(nullif(trim({_quote_identifier(column)}), ''), '[missing]') as {_quote_identifier(column)}"
                         for column in group_columns
                     ]
-                    group_by = ", ".join(f'"{column}"' for column in group_columns)
+                    group_by = ", ".join(_quote_identifier(column) for column in group_columns)
                     rows = conn.execute(
                         f"""
                         select {", ".join(expressions)}, count(*) as event_count
@@ -3038,10 +3055,10 @@ def inspect_builder_trace_health(builder_home: Path) -> dict[str, Any]:
                 out["high_severity_open_count"] = int(high_open)
                 if group_columns:
                     expressions = [
-                        f"coalesce(nullif(trim(\"{column}\"), ''), '[missing]') as \"{column}\""
+                        f"coalesce(nullif(trim({_quote_identifier(column)}), ''), '[missing]') as {_quote_identifier(column)}"
                         for column in group_columns
                     ]
-                    group_by = ", ".join(f'"{column}"' for column in group_columns)
+                    group_by = ", ".join(_quote_identifier(column) for column in group_columns)
                     rows = conn.execute(
                         f"""
                         select {", ".join(expressions)}, count(*) as event_count
@@ -3115,10 +3132,10 @@ def inspect_builder_trace_health(builder_home: Path) -> dict[str, Any]:
 
 def builder_trace_orphan_parent_sources(conn: sqlite3.Connection, group_columns: list[str]) -> dict[str, Any]:
     expressions = [
-        f"coalesce(nullif(trim(child.\"{column}\"), ''), '[missing]') as \"{column}\""
+        f"coalesce(nullif(trim(child.{_quote_identifier(column)}), ''), '[missing]') as {_quote_identifier(column)}"
         for column in group_columns
     ]
-    group_by = ", ".join(f'"{column}"' for column in group_columns)
+    group_by = ", ".join(_quote_identifier(column) for column in group_columns)
     rows = conn.execute(
         f"""
         select {", ".join(expressions)}, count(*) as event_count
@@ -3197,7 +3214,7 @@ def builder_trace_missing_source_state(
         select trace_ref, request_id{', created_at' if 'created_at' in columns else ''}
         from builder_events
         where {where_sql}
-        order by "{order_column}" desc
+        order by {_quote_identifier(order_column)} desc
         limit 1
         """,
         params,
@@ -3262,11 +3279,12 @@ def builder_trace_group_where(group_columns: list[str], values: dict[str, str]) 
     clauses: list[str] = []
     params: list[str] = []
     for column in group_columns:
+        qcol = _quote_identifier(column)
         value = str(values.get(column) or "[missing]")
         if value == "[missing]":
-            clauses.append(f'("{column}" is null or trim("{column}") = "")')
+            clauses.append(f'({qcol} is null or trim({qcol}) = "")')
         else:
-            clauses.append(f'coalesce(nullif(trim("{column}"), \'\'), \'[missing]\') = ?')
+            clauses.append(f"coalesce(nullif(trim({qcol}), ''), '[missing]') = ?")
             params.append(value)
     return " and ".join(clauses) if clauses else "1 = 1", params
 
@@ -3292,7 +3310,7 @@ def builder_high_severity_source_state(
         select status, severity, trace_ref, request_id{', created_at' if 'created_at' in columns else ''}
         from builder_events
         where {where_sql}
-        order by "{order_column}" desc
+        order by {_quote_identifier(order_column)} desc
         limit 1
         """,
         params,
